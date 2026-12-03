@@ -397,7 +397,7 @@ function viewSubtitle(view) {
 const LIST_VIEWS = v => !['settings', 'calendar', 'kensho'].includes(v);
 
 function render() {
-  if (state.view === 'kensho' && !state.kensho) state.view = 'today';
+  if (state.view === 'kensho' && !kenshoVisible()) state.view = 'today';
   const view = state.view;
   const searching = !!state.query.trim();
   $('#viewTitle').textContent = searching ? '検索結果' : viewTitle(view);
@@ -417,7 +417,7 @@ function render() {
       ? '🎉' : kenshoNew().length;
   }
   document.querySelectorAll('[data-count]').forEach(el => { el.textContent = counts[el.dataset.count] || ''; });
-  document.querySelectorAll('[data-kensho-only]').forEach(el => { el.hidden = !state.kensho; });
+  document.querySelectorAll('[data-kensho-only]').forEach(el => { el.hidden = !kenshoVisible(); });
 
   renderNavLists();
   renderSyncStatus();
@@ -678,7 +678,8 @@ function renderSyncStatus() {
   if (state.syncError) { el.classList.add('err'); el.textContent = '同期エラー: ' + state.syncError; return; }
   const pend = (state.pending.length ? `・未送信 ${state.pending.length}件` : '') +
     (state.eventsError ? '・予定の取得に失敗' : '') +
-    (state.gtasksError ? '・Google ToDo への転記に失敗' : '');
+    (state.gtasksError ? '・Google ToDo への転記に失敗' : '') +
+    (state.kenshoError ? '・懸賞の取得に失敗' : '');
   if (state.lastSync) el.classList.add('ok');
   el.textContent = state.lastSync
     ? `同期済み ${state.lastSync.toLocaleTimeString('ja-JP', { hour: '2-digit', minute: '2-digit' })}${pend}`
@@ -858,6 +859,7 @@ function daysLeft(deadline) {
   if (!/^\d{4}-\d{2}-\d{2}/.test(deadline || '')) return null;
   return Math.round((parseYmd(deadline.slice(0, 10)) - parseYmd(today())) / 86400000);
 }
+function kenshoVisible() { return !!(state.kensho || state.kenshoError); }
 function kenshoNew() {
   return (state.kensho || []).filter(k => k.status === '未応募' && (daysLeft(k.deadline) ?? 0) >= 0);
 }

@@ -342,6 +342,7 @@ kbd { font-family: inherit; font-size: 10.5px; color: var(--muted); border: 1px 
 .event-cal { color: var(--muted); font-size: 11.5px; flex-shrink: 0; max-width: 30%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .mail-bar { display: flex; align-items: center; justify-content: space-between; gap: 10px; padding: 0 32px 2px; font-size: 12.5px; color: var(--muted); }
 .mail-bar[hidden] { display: none; }
+.nav-item[hidden] { display: none; }
 
 /* ---------- カレンダー ---------- */
 .calendar { padding: 0 32px; }
