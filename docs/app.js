@@ -14,6 +14,7 @@ const LS = {
   events: 'taskapp.events',
   filters: 'taskapp.filters',
   calMode: 'taskapp.calMode',
+  kensho: 'taskapp.kensho',
 };
 
 const PRIORITY_LABEL = { 1: '低', 2: '中', 3: '高' };
@@ -35,6 +36,8 @@ const state = {
   events: load(LS.events, []), // Google カレンダーの予定
   filters: load(LS.filters, []),
   eventsError: null,
+  kensho: load(LS.kensho, null), // 懸賞bot の一覧（設定した人だけ。null なら機能オフ）
+  kenshoError: null,
   query: '',
   calMonth: '',     // カレンダーで表示中の月 (YYYY-MM)
   calSelected: '',  // カレンダーで選択中の日 (YYYY-MM-DD)
@@ -66,6 +69,7 @@ const ICONS = {
   left: '<path d="m15 18-6-6 6-6"/>',
   right: '<path d="m9 18 6-6-6-6"/>',
   flag: '<path d="M4 22V4M4 4h13l-2 4 2 4H4"/>',
+  gift: '<rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M5 12v7a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-7M7.5 8a2.5 2.5 0 0 1 0-5C10 3 12 8 12 8s2-5 4.5-5a2.5 2.5 0 0 1 0 5"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6M12 16.5v.5"/>',
   paste: '<rect x="8" y="3" width="8" height="4" rx="1"/><path d="M16 5h2a2 2 0 0 1 2 2v13a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2"/>',
   moon: '<path d="M20 14.5A8 8 0 0 1 9.5 4a8 8 0 1 0 10.5 10.5z"/>',
@@ -377,11 +381,12 @@ function searchGroups(q) {
 function viewTitle(view) {
   if (view.startsWith('project:')) return view.slice(8);
   if (view.startsWith('tag:')) return '@' + view.slice(4);
-  return { today: '今日', mail: '要返信', calendar: 'カレンダー', upcoming: '予定', all: 'すべて', done: '完了', settings: '設定' }[view] || '';
+  return { kensho: '懸賞', today: '今日', mail: '要返信', calendar: 'カレンダー', upcoming: '予定', all: 'すべて', done: '完了', settings: '設定' }[view] || '';
 }
 function viewSubtitle(view) {
   if (view === 'today') return longDate(today());
   if (view === 'mail') return '返信が必要なメール';
+  if (view === 'kensho') return 'X懸賞の探索結果と当落';
   if (view === 'upcoming') return '明日からの予定とタスク';
   if (view.startsWith('project:')) return 'プロジェクト';
   if (view.startsWith('tag:')) return 'タグ';
@@ -389,9 +394,10 @@ function viewSubtitle(view) {
 }
 
 /* ---------- 描画 ---------- */
-const LIST_VIEWS = v => !['settings', 'calendar'].includes(v);
+const LIST_VIEWS = v => !['settings', 'calendar', 'kensho'].includes(v);
 
 function render() {
+  if (state.view === 'kensho' && !state.kensho) state.view = 'today';
   const view = state.view;
   const searching = !!state.query.trim();
   $('#viewTitle').textContent = searching ? '検索結果' : viewTitle(view);
@@ -406,7 +412,12 @@ function render() {
     all: open().length,
     mail: mailTasks().length,
   };
+  if (state.kensho) {
+    counts.kensho = state.kensho.filter(k => k.status === '当選').length
+      ? '🎉' : kenshoNew().length;
+  }
   document.querySelectorAll('[data-count]').forEach(el => { el.textContent = counts[el.dataset.count] || ''; });
+  document.querySelectorAll('[data-kensho-only]').forEach(el => { el.hidden = !state.kensho; });
 
   renderNavLists();
   renderSyncStatus();
@@ -417,7 +428,8 @@ function render() {
   $('#calendar').hidden = !isCalendar;
   $('#main').classList.toggle('wide', isCalendar);
   $('#list').hidden = isSettings;
-  $('#quickAdd').hidden = isSettings || (!searching && (view === 'done' || view === 'mail'));
+  const isKensho = view === 'kensho' && !searching;
+  $('#quickAdd').hidden = isSettings || (!searching && (view === 'done' || view === 'mail' || view === 'kensho'));
   $('#mailBar').hidden = searching || view !== 'mail';
   $('#dashboard').hidden = searching || view !== 'today';
   $('#searchBox').hidden = isSettings;
@@ -430,6 +442,7 @@ function render() {
   }
   $('#settings').innerHTML = '';
   if (!$('#dashboard').hidden) renderDashboard();
+  if (isKensho) { $('#list').innerHTML = kenshoHtml(); return; }
 
   let groups;
   if (searching) groups = searchGroups(state.query);
@@ -840,6 +853,96 @@ function closeEditor() {
   $('#sheetBackdrop').hidden = true;
 }
 
+/* ---------- 懸賞（懸賞bot の管理表を表示。自分専用） ---------- */
+function daysLeft(deadline) {
+  if (!/^\d{4}-\d{2}-\d{2}/.test(deadline || '')) return null;
+  return Math.round((parseYmd(deadline.slice(0, 10)) - parseYmd(today())) / 86400000);
+}
+function kenshoNew() {
+  return (state.kensho || []).filter(k => k.status === '未応募' && (daysLeft(k.deadline) ?? 0) >= 0);
+}
+
+function kenshoCard(k) {
+  const left = ['未応募', '応募する'].includes(k.status) ? daysLeft(k.deadline) : null;
+  const dl = k.deadline
+    ? `<span class="meta ${left !== null && left <= 1 ? 'overdue' : ''}">${icon('clock')}締切 ${esc(k.deadline)}${left !== null && left >= 0 ? `（${left === 0 ? '今日' : 'あと' + left + '日'}）` : ''}</span>` : '';
+  const meta = [
+    dl,
+    k.odds ? `<span class="chip">当選率 ${esc(k.odds)}</span>` : '',
+    k.winners ? `<span class="chip">${esc(k.winners)}名</span>` : '',
+    k.host ? `<span class="meta">${esc(k.host)}</span>` : '',
+    k.applied ? `<span class="meta">${icon('check')}応募 ${esc(k.applied)}</span>` : '',
+    /^https?:\/\//.test(k.url) ? `<a href="${esc(k.url)}" target="_blank" rel="noopener">投稿を開く ↗</a>` : '',
+  ].filter(Boolean).join('');
+  let actions = '';
+  if (k.status === '未応募') {
+    actions = `<button class="btn" data-kmark="応募する" data-kid="${esc(k.id)}">応募する</button>
+      <button class="btn ghost" data-kmark="見送り" data-kid="${esc(k.id)}">見送り</button>`;
+  } else if (k.status === '応募する') {
+    actions = `<span class="k-wait">次の応募代行で応募します</span>
+      <button class="link-btn" data-kmark="未応募" data-kid="${esc(k.id)}">取り消す</button>`;
+  }
+  return `
+    <div class="k-card ${k.status === '当選' ? 'won' : ''}">
+      <div class="k-top"><span class="k-prize">${esc(k.prize || '(賞品名なし)')}</span><span class="k-status s-${esc(k.status)}">${esc(k.status)}</span></div>
+      ${k.conditions ? `<div class="task-notes">${esc(k.conditions)}</div>` : ''}
+      ${meta ? `<div class="task-meta">${meta}</div>` : ''}
+      ${k.memo ? `<div class="k-memo">${esc(k.memo)}</div>` : ''}
+      ${actions ? `<div class="k-actions">${actions}</div>` : ''}
+    </div>`;
+}
+
+function kenshoHtml() {
+  const all = state.kensho || [];
+  const by = st => all.filter(k => k.status === st);
+  const won = by('当選');
+  const applied = all.filter(k => k.status === '応募済' || k.status === '当選');
+  const rate = applied.length ? (won.length / applied.length * 100).toFixed(1) : '0.0';
+  const fresh = kenshoNew().sort((a, b) => String(a.deadline).localeCompare(String(b.deadline)));
+  const sections = [
+    { title: '🎉 当選', items: won },
+    { title: '応募待ち', items: by('応募する') },
+    { title: '新着（未応募）', items: fresh },
+    { title: '要手動（CAPTCHA・個人情報入力など）', items: by('要手動') },
+    { title: '応募済', items: by('応募済').slice(0, 50) },
+  ].filter(s => s.items.length);
+  const stats = `
+    <div class="dash k-dash">
+      <div class="stats">
+        <div class="stat"><div class="stat-num">${fresh.length}</div><div class="stat-label">新着</div></div>
+        <div class="stat"><div class="stat-num">${applied.length}</div><div class="stat-label">応募済</div></div>
+        <div class="stat ${won.length ? 'won' : ''}"><div class="stat-num">${won.length}</div><div class="stat-label">当選</div></div>
+        <div class="stat"><div class="stat-num">${rate}<span style="font-size:13px">%</span></div><div class="stat-label">当選率</div></div>
+      </div>
+    </div>
+    ${state.kenshoError ? `<div class="k-error">管理表の読み込みに失敗: ${esc(state.kenshoError)}</div>` : ''}`;
+  if (!sections.length) {
+    return stats + '<div class="empty"><div class="empty-ico">🎁</div>まだ懸賞がありません（毎日 10:25 と 19:09 に自動で探します）</div>';
+  }
+  return stats + sections.map(s => `
+    <div class="group-title">${esc(s.title)}<span class="gcount">${s.items.length}</span></div>
+    <div class="k-list">${s.items.map(kenshoCard).join('')}</div>`).join('');
+}
+
+async function markKensho(id, status) {
+  const item = (state.kensho || []).find(k => String(k.id) === String(id));
+  if (!item) return;
+  const before = item.status;
+  item.status = status;
+  render();
+  try {
+    const res = await api({ action: 'kenshoMark', id, status });
+    if (!res.ok) throw new Error(res.error || '不明なエラー');
+    state.kensho = res.kensho;
+    save(LS.kensho, state.kensho);
+    toast(status === '応募する' ? '応募リストに入れました' : status === '見送り' ? '見送りにしました' : '元に戻しました');
+  } catch (e) {
+    item.status = before;
+    toast('変更できませんでした: ' + e.message);
+  }
+  render();
+}
+
 /* ---------- 同期（Google Apps Script） ---------- */
 async function api(body, config = state.config) {
   if (!/^https:\/\/script\.google\.com\/macros\/s\/.+\/exec$/.test(config.apiUrl)) {
@@ -886,6 +989,11 @@ async function sync() {
       save(LS.events, state.events);
     }
     state.eventsError = res.eventsError || null;
+    // 懸賞: サーバーが返さない（KENSHO_SHEET_ID 未設定）なら機能オフ
+    if (Array.isArray(res.kensho)) state.kensho = res.kensho;
+    else if (!res.kenshoError) state.kensho = null;
+    state.kenshoError = res.kenshoError || null;
+    save(LS.kensho, state.kensho);
     state.gtasksError = res.gtasksError || null;
     state.lastSync = new Date();
     state.syncError = null;
@@ -973,6 +1081,8 @@ const closeDrawer = () => $('#nav').classList.remove('open');
 
 document.addEventListener('click', e => {
   if (swipe.active) return;
+  const km = e.target.closest('[data-kmark]');
+  if (km) { markKensho(km.dataset.kid, km.dataset.kmark); return; }
   const th = e.target.closest('[data-theme-set]');
   if (th) { setTheme(th.dataset.themeSet); return; }
   const editBtn = e.target.closest('[data-edit-id]');
