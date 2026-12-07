@@ -91,18 +91,8 @@ function doPost(e) {
         } catch (err) {
           result.eventsError = String(err && err.message || err);
         }
-        // 懸賞bot（スクリプト プロパティ KENSHO_SHEET_ID を設定した人だけ）
-        if (kenshoSheetId()) {
-          try {
-            result.kensho = getKensho();
-          } catch (err) {
-            result.kenshoError = String(err && err.message || err);
-          }
-        }
         return json(result);
       }
-      case 'kenshoMark':
-        return json({ ok: true, kensho: markKensho(body.id, body.status) });
       default:
         return json({ ok: false, error: '不明な action: ' + body.action });
     }
@@ -559,62 +549,6 @@ function needsReply(msg, me) {
   const auto = msg.getHeader('Auto-Submitted');
   if (auto && !/^no$/i.test(auto)) return false;
   return true;
-}
-
-/* =========================================================
-   懸賞bot の管理表（自分専用）
-   スクリプト プロパティに KENSHO_SHEET_ID（懸賞bot 管理表のID）を追加した場合だけ動く
-   ========================================================= */
-
-const KENSHO_SHEET_NAME = '懸賞一覧';
-const KENSHO_COLS = ['id', 'found', 'prize', 'host', 'winners', 'deadline', 'odds', 'conditions', 'url', 'status', 'applied', 'memo'];
-const KENSHO_STATUSES = ['未応募', '応募する', '見送り'];  // アプリから変更できる状態
-
-function kenshoSheetId() {
-  return PropertiesService.getScriptProperties().getProperty('KENSHO_SHEET_ID');
-}
-
-function kenshoSheet() {
-  const sheet = SpreadsheetApp.openById(kenshoSheetId()).getSheetByName(KENSHO_SHEET_NAME);
-  if (!sheet) throw new Error('「' + KENSHO_SHEET_NAME + '」シートが見つかりません');
-  return sheet;
-}
-
-/** 懸賞一覧を返す（新しい順） */
-function getKensho() {
-  const sheet = kenshoSheet();
-  const last = sheet.getLastRow();
-  if (last < 2) return [];
-  const tz = Session.getScriptTimeZone();
-  const cell = function (v) {
-    if (v instanceof Date) return Utilities.formatDate(v, tz, 'yyyy-MM-dd');
-    return String(v === null || v === undefined ? '' : v).trim();
-  };
-  return sheet.getRange(2, 1, last - 1, KENSHO_COLS.length).getValues()
-    .filter(function (v) { return v[0] !== '' || v[2] !== ''; })
-    .map(function (v, i) {
-      const item = { row: i + 2 };
-      KENSHO_COLS.forEach(function (k, j) { item[k] = cell(v[j]); });
-      return item;
-    })
-    .reverse();
-}
-
-/** アプリから状態を変える（「応募する」「見送り」など） */
-function markKensho(id, status) {
-  if (KENSHO_STATUSES.indexOf(status) < 0) throw new Error('変更できない状態です: ' + status);
-  if (!kenshoSheetId()) throw new Error('KENSHO_SHEET_ID が設定されていません');
-  const sheet = kenshoSheet();
-  const last = sheet.getLastRow();
-  if (last < 2) throw new Error('懸賞が見つかりません');
-  const ids = sheet.getRange(2, 1, last - 1, 1).getValues();
-  for (let i = 0; i < ids.length; i++) {
-    if (String(ids[i][0]) === String(id)) {
-      sheet.getRange(i + 2, 10).setValue(status);
-      return getKensho();
-    }
-  }
-  throw new Error('ID ' + id + ' の懸賞が見つかりません');
 }
 
 function json(obj) {
